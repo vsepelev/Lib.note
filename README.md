@@ -9,13 +9,13 @@
 
 ## Технологический стек
 * **Язык:** Kotlin
-* **UI:** 
-* **Навигация:** 
-* **Архитектура:** 
-* **Сеть:** 
-* **Локальное хранение и кэш:** 
-* **Сеть / Офлайн:** 
-* **Тестирование:** 
+* **UI:** Jetpack Compose, Material Design 3
+* **Навигация:** Navigation Compose
+* **Архитектура:** MVVM, Repository Pattern
+* **Сеть:** Retrofit, kotlinx.serialization, Coil 
+* **Локальное хранение и кэш:** Room 
+* **Сеть / Офлайн:** ConnectivityManager
+* **Тестирование:** JUnit, Compose UI Tests
 
 ---
 

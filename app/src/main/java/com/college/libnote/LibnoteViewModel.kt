@@ -9,6 +9,7 @@ import com.college.libnote.data.repository.SearchResult
 import com.college.libnote.domain.model.Book
 import com.college.libnote.domain.model.SavedBook
 import com.college.libnote.util.BookTranslator
+import com.college.libnote.util.ContentFilter
 import com.college.libnote.util.NetworkMonitor
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -59,7 +60,6 @@ class LibnoteViewModel(
     private val _searchState = MutableStateFlow<SearchUiState>(SearchUiState.Empty)
     val searchState: StateFlow<SearchUiState> = _searchState.asStateFlow()
 
-
     private val _detailState = MutableStateFlow(DetailUiState())
     val detailState: StateFlow<DetailUiState> = _detailState.asStateFlow()
 
@@ -84,10 +84,6 @@ class LibnoteViewModel(
 
     private var searchJob: Job? = null
 
-    init {
-        executeSearch("Алгоритмы")
-    }
-
     fun toggleTheme() {
         val next = !_isDarkTheme.value
         _isDarkTheme.value = next
@@ -97,20 +93,36 @@ class LibnoteViewModel(
     fun onSearchQueryChange(newQuery: String) {
         _searchQuery.value = newQuery
         searchJob?.cancel()
+        if (newQuery.isBlank()) {
+            _searchState.value = SearchUiState.Empty
+            return
+        }
         searchJob = viewModelScope.launch {
             delay(500)
-            if (newQuery.isNotBlank()) executeSearch(newQuery)
+            executeSearch(newQuery)
         }
     }
 
     fun onChipOrSubmitSearch(query: String) {
         _searchQuery.value = query
         searchJob?.cancel()
+        if (query.isBlank()) {
+            _searchState.value = SearchUiState.Empty
+            return
+        }
         executeSearch(query)
     }
 
     private fun executeSearch(query: String) {
         viewModelScope.launch {
+            // Зашифрованная проверка запроса на Python-сервере до загрузки книг
+            ContentFilter.filterSearchResults(query, emptyList()).onFailure { err ->
+                _searchState.value = SearchUiState.Error(
+                    err.message ?: "Доступ к запрашиваемым материалам ограничен в соответствии с законодательством РФ."
+                )
+                return@launch
+            }
+
             _searchState.value = SearchUiState.Loading
             _searchState.value = when (val res = repository.searchBooks(query)) {
                 is SearchResult.Success -> SearchUiState.Success(

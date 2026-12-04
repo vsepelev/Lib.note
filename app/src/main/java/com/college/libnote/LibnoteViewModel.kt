@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.college.libnote.data.repository.BookRepository
 import com.college.libnote.data.repository.SearchResult
 import com.college.libnote.domain.model.Book
+import com.college.libnote.domain.model.ReadingStatus
 import com.college.libnote.domain.model.SavedBook
 import com.college.libnote.util.BookTranslator
 import com.college.libnote.util.ContentFilter
@@ -32,7 +33,9 @@ sealed interface SearchUiState {
 data class DetailUiState(
     val isLoading: Boolean = true,
     val book: Book? = null,
+    val otherBooksByAuthor: List<Book> = emptyList(),
     val noteText: String = "",
+    val readingStatus: ReadingStatus? = null,
     val isSaved: Boolean = false,
     val saveMessage: String? = null,
     val isTranslating: Boolean = false,
@@ -66,19 +69,25 @@ class LibnoteViewModel(
     private val _shelfQuery = MutableStateFlow("")
     val shelfQuery: StateFlow<String> = _shelfQuery.asStateFlow()
 
+    private val _shelfStatusFilter = MutableStateFlow<ReadingStatus?>(null)
+    val shelfStatusFilter: StateFlow<ReadingStatus?> = _shelfStatusFilter.asStateFlow()
+
     private val _isRefreshingShelf = MutableStateFlow(false)
     val isRefreshingShelf: StateFlow<Boolean> = _isRefreshingShelf.asStateFlow()
 
     val savedBooks: StateFlow<List<SavedBook>> = combine(
         repository.observeSavedBooks(),
-        _shelfQuery
-    ) { list, query ->
+        _shelfQuery,
+        _shelfStatusFilter
+    ) { list, query, statusFilter ->
         val q = query.trim().lowercase()
-        if (q.isEmpty()) list
-        else list.filter {
-            it.book.title.lowercase().contains(q) ||
-                    it.book.authors.lowercase().contains(q) ||
-                    it.userNote.lowercase().contains(q)
+        list.filter { item ->
+            val matchesStatus = statusFilter == null || item.readingStatus == statusFilter
+            val matchesQuery = q.isEmpty() ||
+                    item.book.title.lowercase().contains(q) ||
+                    item.book.authors.lowercase().contains(q) ||
+                    item.userNote.lowercase().contains(q)
+            matchesStatus && matchesQuery
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -115,7 +124,6 @@ class LibnoteViewModel(
 
     private fun executeSearch(query: String) {
         viewModelScope.launch {
-            // Зашифрованная проверка запроса на Python-сервере до загрузки книг
             ContentFilter.filterSearchResults(query, emptyList()).onFailure { err ->
                 _searchState.value = SearchUiState.Error(
                     err.message ?: "Доступ к запрашиваемым материалам ограничен в соответствии с законодательством РФ."
@@ -138,12 +146,14 @@ class LibnoteViewModel(
     fun loadBookDetail(bookId: String) {
         viewModelScope.launch {
             _detailState.value = DetailUiState(isLoading = true)
-            val (book, note) = repository.getBookDetails(bookId)
+            val bundle = repository.getBookDetails(bookId)
             val alreadySaved = savedBooks.value.any { it.book.id == bookId }
             _detailState.value = DetailUiState(
                 isLoading = false,
-                book = book,
-                noteText = note,
+                book = bundle.book,
+                otherBooksByAuthor = bundle.otherBooksByAuthor,
+                noteText = bundle.note,
+                readingStatus = bundle.status,
                 isSaved = alreadySaved
             )
         }
@@ -153,10 +163,32 @@ class LibnoteViewModel(
         _detailState.update { it.copy(noteText = text, saveMessage = null) }
     }
 
+    fun onReadingStatusChanged(clickedStatus: ReadingStatus) {
+        val nextStatus = if (_detailState.value.readingStatus == clickedStatus) null else clickedStatus
+        _detailState.update { it.copy(readingStatus = nextStatus, saveMessage = null) }
+
+        val currentBook = _detailState.value.book ?: return
+        if (_detailState.value.isSaved) {
+            viewModelScope.launch {
+                repository.saveBookWithNoteAndStatus(currentBook, _detailState.value.noteText, nextStatus)
+                _detailState.update {
+                    it.copy(
+                        saveMessage = if (nextStatus != null) "Статус: ${nextStatus.label}" else "Статус снят"
+                    )
+                }
+            }
+        }
+    }
+
+
     fun saveCurrentBook() {
         val currentBook = _detailState.value.book ?: return
         viewModelScope.launch {
-            repository.saveBookWithNote(currentBook, _detailState.value.noteText)
+            repository.saveBookWithNoteAndStatus(
+                book = currentBook,
+                note = _detailState.value.noteText,
+                status = _detailState.value.readingStatus
+            )
             _detailState.update { it.copy(isSaved = true, saveMessage = "Сохранено на полку") }
         }
     }
@@ -196,6 +228,10 @@ class LibnoteViewModel(
         _shelfQuery.value = q
     }
 
+    fun onShelfStatusFilterChange(status: ReadingStatus?) {
+        _shelfStatusFilter.value = status
+    }
+
     fun deleteFromShelf(bookId: String) {
         viewModelScope.launch { repository.deleteSavedBook(bookId) }
     }
@@ -210,6 +246,37 @@ class LibnoteViewModel(
                 onFailure = { onResult(it.message ?: "Ошибка обновления") }
             )
         }
+    }
+
+    // === Управление закладками и текстовыми пометками в читалке ===
+    private val _activeReaderBookId = MutableStateFlow("")
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val activeBookAnnotations = _activeReaderBookId
+        .flatMapLatest { id ->
+            if (id.isBlank()) flowOf(emptyList()) else repository.observeBookAnnotations(id)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    fun setActiveReaderBook(bookId: String) {
+        _activeReaderBookId.value = bookId
+    }
+
+    fun toggleBookmark(bookId: String, pageIndex: Int, totalPages: Int, isBookmarked: Boolean) {
+        viewModelScope.launch {
+            repository.togglePageBookmark(bookId, pageIndex, totalPages, isBookmarked)
+        }
+    }
+
+    fun saveTextAnnotation(bookId: String, pageIndex: Int, totalPages: Int, quote: String, comment: String) {
+        if (quote.isBlank() && comment.isBlank()) return
+        viewModelScope.launch {
+            repository.addTextHighlightNote(bookId, pageIndex, totalPages, quote, comment)
+        }
+    }
+
+    fun removeAnnotation(id: Long) {
+        viewModelScope.launch { repository.deleteAnnotation(id) }
     }
 
     class Factory(

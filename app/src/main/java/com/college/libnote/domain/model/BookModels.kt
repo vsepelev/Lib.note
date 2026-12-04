@@ -1,48 +1,41 @@
 package com.college.libnote.domain.model
 
-import kotlinx.serialization.Serializable
+enum class ReadingStatus(val label: String) {
+    PLANNED("В планах"),
+    READING("Читаю"),
+    COMPLETED("Прочитано"),
+    DROPPED("Забросил");
+
+    companion object {
+        fun fromCode(code: String?): ReadingStatus? =
+            if (code.isNullOrBlank()) null else entries.find { it.name == code }
+    }
+}
 
 data class Book(
     val id: String,
     val title: String,
     val authors: String,
+    val authorsList: List<String> = emptyList(),
+    val publisher: String? = null,
     val publishedYear: String,
+    val pageCount: Int? = null,
+    val isbn: String? = null,
+    val averageRating: Double? = null,
     val description: String,
     val categories: List<String>,
-    val thumbnailUrl: String?
+    val thumbnailUrl: String?,
+    val isPublicDomain: Boolean = false,
+    val viewability: String = "NO_PAGES",
+    val webReaderLink: String? = null,
+    val buyLink: String? = null,
+    val infoLink: String? = null
 )
 
 data class SavedBook(
     val book: Book,
     val userNote: String,
+    val readingStatus: ReadingStatus? = null,
     val savedAtMillis: Long,
     val metadataUpdatedAtMillis: Long
-)
-
-@Serializable
-data class VolumesResponseDto(
-    val totalItems: Int = 0,
-    val items: List<VolumeItemDto> = emptyList()
-)
-
-@Serializable
-data class VolumeItemDto(
-    val id: String,
-    val volumeInfo: VolumeInfoDto = VolumeInfoDto()
-)
-
-@Serializable
-data class VolumeInfoDto(
-    val title: String? = null,
-    val authors: List<String>? = null,
-    val publishedDate: String? = null,
-    val description: String? = null,
-    val categories: List<String>? = null,
-    val imageLinks: ImageLinksDto? = null
-)
-
-@Serializable
-data class ImageLinksDto(
-    val smallThumbnail: String? = null,
-    val thumbnail: String? = null
 )
